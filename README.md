@@ -7,24 +7,44 @@ Who can change a shared route, and who gets the call if it breaks connectivity? 
 
 ## Architecture
 
+### Where Policies Apply
+
 ```mermaid
 flowchart TD
-  M["Management account"] --> O["AWS Organizations"]
-  O --> S["Security and Infrastructure OUs"]
-  O --> W["Workloads OU"]
-  O --> X["Sandbox and Restricted by profile"]
-  P["Service control policies"] --> W
-  P --> X
-  M -.-> L["Organization CloudTrail"]
-  L --> B["Versioned S3 archive and KMS"]
-  M -.-> N["Network account"]
-  N --> T["Transit Gateway and isolated route tables"]
-  M -.-> A["Workload account"]
-  A --> V["Private VPC across two zones"]
-  A --> D["Config, GuardDuty and Security Hub"]
+  Root["Existing organization root"] --> S["Security OU"]
+  Root --> I["Infrastructure OU"]
+  Root --> W["Workloads OU"]
+  Root --> B["Sandbox OU · Enterprise and Regulated"]
+  Root --> R["Restricted OU · Regulated"]
+  P["Baseline SCP"] -->|attached| W
+  P -->|attached| B
+  P -->|attached| R
+  C["Recorder protection SCP"] -->|attached| R
 ```
 
-Dashed paths show optional or profile-dependent services. The management account owns the optional archive. The network and workload providers assume roles in existing member accounts. Account placement is a separate administrative step.
+Terraform creates empty OUs. Entering an account ID lets Terraform assume a role in that account. The organization administrator separately controls placement and should review inherited policies before a move.
+
+### What Runs in Each Account
+
+```mermaid
+flowchart TD
+  M["Management account"] -->|optional| T["Organization CloudTrail"]
+  T -->|log objects| S["Versioned S3 archive"]
+  K["Rotating KMS key"] -->|encryption| T
+  M -.->|assume role| N["Network account"]
+  N --> H["Transit Gateway"]
+  H --> D["Separate route tables per segment"]
+  M -.->|assume role| A["Workload account"]
+  A --> V["Private VPC"]
+  V --> Z["Two private subnets in separate zones"]
+  A --> F["Optional Config recorder"]
+  F --> E["Existing delivery bucket"]
+  A --> G["Optional GuardDuty and Security Hub"]
+```
+
+Dashed arrows represent role assumption. The VPC and hub start disconnected. The CloudTrail archive lives in the management account and the Config delivery bucket is supplied separately.
+
+[Read the Impulse Lab case study](https://eliteimpulse.org/impulse-lab/aws-secure-landing-zone) · [Compare example configurations](EXAMPLES.md) · [Troubleshoot a rollout](TROUBLESHOOTING.md) · [Draft Terraform module standards](MODULE-STANDARDS.md)
 
 | Profile | What Terraform adds | Decision to review |
 | --- | --- | --- |
@@ -51,6 +71,8 @@ git clone https://github.com/elite-impulse-lab/aws-secure-landing-zone.git
 cd aws-secure-landing-zone
 make check
 ```
+
+Start with the [profile examples](EXAMPLES.md) to compare the plans and their expected resource counts.
 
 ### Prepare a Sandbox
 
@@ -84,6 +106,8 @@ terraform plan -detailed-exitcode
 Expect the baseline policy in the list and exit code 0 on a settled plan. Code 2 indicates changes to investigate. Code 1 indicates an error.
 
 ## Operations
+
+Use the [diagnostic guide](TROUBLESHOOTING.md) to check account placement, delivery and routing before changing a policy.
 
 | Check | Expected result | If it fails |
 | --- | --- | --- |
